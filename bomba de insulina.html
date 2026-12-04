@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bombas de Insulina | Mediciones Eléctricas · Equipo 4</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<style>
+:root{--azul:#0077B6;--cian:#90E0EF;--menta:#2EC4B6}
+html,body{margin:0;height:100%;overflow:hidden;background:#F4F7F9;color:#12303f;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#panel{position:fixed;left:24px;top:96px;bottom:92px;width:min(440px,38vw);overflow-y:auto;z-index:5;padding:4px}
+@media(max-width:800px){#panel{left:0;right:0;width:auto;top:50%;bottom:70px;padding:12px;background:rgba(255,255,255,.96);border-radius:24px 24px 0 0}}
+.card{display:block;width:100%;text-align:left;background:#fff;border:1px solid #dbe7ee;border-radius:16px;padding:12px 16px;transition:.25s;cursor:pointer}
+.card:hover,.card:focus-visible{border-color:var(--azul);transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,119,182,.12)}
+.chip{background:#fff;border:1px solid var(--cian);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer}
+.chip.on{background:var(--azul);border-color:var(--azul);color:#fff}
+.fade{animation:in .6s ease both}@keyframes in{from{opacity:0;transform:translateY(14px)}}
+.flow{stroke-dasharray:7 7;animation:dash 1s linear infinite}@keyframes dash{to{stroke-dashoffset:-14}}
+#ecg path{stroke-dasharray:80 20;animation:pulse 5s linear infinite}@keyframes pulse{to{stroke-dashoffset:-100}}
+dialog{border:0;border-radius:20px;padding:0;width:min(640px,94vw);max-height:84vh;box-shadow:0 30px 80px rgba(0,60,90,.25)}
+dialog::backdrop{background:rgba(10,50,70,.25);backdrop-filter:blur(3px)}
+@media(prefers-reduced-motion:reduce){.fade,.flow,#ecg path{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Modelo 3D de bomba de insulina"></canvas>
+
+<header class="fixed top-0 inset-x-0 z-10 flex items-center justify-between px-6 py-4 pointer-events-none">
+  <div>
+    <p class="text-sm font-bold" style="color:var(--azul)">Bombas de Insulina</p>
+    <p class="text-xs text-slate-500">Ingeniería Biomédica · TecNM</p>
+    <p class="text-xs text-slate-500">Mediciones Eléctricas · Equipo 4</p>
+  </div>
+  <svg id="ecg" class="hidden md:block" width="220" height="30" viewBox="0 0 220 30" fill="none" aria-hidden="true"><path pathLength="100" d="M0 15H60l8-4 8 4h10l6 10 8-23 8 18 5-5h20l10-6 10 6h67" stroke="#2EC4B6" stroke-width="2"/></svg>
+  <button id="fs" class="chip pointer-events-auto">⛶ Pantalla completa</button>
+</header>
+
+<main id="panel" aria-live="polite"></main>
+
+<div id="tools" class="fixed z-10 right-4 top-16 flex flex-col items-end gap-2">
+  <div id="parts" class="flex flex-col items-end gap-1"></div>
+  <label class="chip flex items-center gap-2">Despiece <input id="explode" type="range" min="0" max="100" value="0" class="w-24"></label>
+  <button id="reset" class="chip">↺ Vista inicial</button>
+</div>
+
+<nav class="fixed bottom-0 inset-x-0 z-10 flex items-center justify-center gap-2 p-3 bg-white/90 border-t border-slate-200">
+  <button id="prev" class="chip" aria-label="Anterior">←</button>
+  <div id="dots" class="flex gap-1"></div>
+  <button id="next" class="chip" aria-label="Siguiente">→</button>
+</nav>
+
+<dialog id="dlg">
+  <div class="p-6">
+    <div class="flex justify-between gap-4 items-start">
+      <h3 id="dt" class="text-xl font-bold" style="color:var(--azul)"></h3>
+      <button class="chip" onclick="dlg.close()" aria-label="Cerrar">✕</button>
+    </div>
+    <div id="db" class="mt-4 text-sm leading-6"></div>
+  </div>
+</dialog>
+
+<script>
+/* ===== EDITA AQUÍ: nombres de quienes exponen cada módulo ===== */
+const D="Cueva Gutiérrez Dante", M="Ortiz Cota Mariana", H="De La Peña Cazares Heeidy Julissa", I="Caballero Ortiz Ivanna Pamela";
+const EXPOSITORES = [D,M,H,I,D+" y "+M,H+" y "+I,"Equipo 4"];
+const PORTADA = `<div class="mb-4 bg-white rounded-2xl p-3 text-xs border-l-4" style="border-color:var(--azul)"><p class="font-bold text-sm">Mediciones Eléctricas · Equipo 4</p>${[[D,25212014],[M,25212065],[H,25212016],[I,25212000]].map(([n,c])=>`<p class="flex justify-between gap-2"><span>${n}</span><span class="text-slate-500">${c}</span></p>`).join('')}</div>`;
+
+const $ = id => document.getElementById(id);
+const dlg = $('dlg');
+const ul = a => '<ul class="list-disc pl-5 space-y-1">'+a.map(x=>`<li>${x}</li>`).join('')+'</ul>';
+const tb = (h,r) => `<div class="overflow-x-auto"><table class="w-full text-xs border-collapse"><tr>${h.map(x=>`<th class="border p-2 bg-sky-50 text-left">${x}</th>`).join('')}</tr>${r.map(f=>`<tr>${f.map(x=>`<td class="border p-2 align-top">${x}</td>`).join('')}</tr>`).join('')}</table></div>`;
+let DET = [];
+function card(titulo, sub, html){
+  DET.push([titulo, html]);
+  return `<button class="card" data-d="${DET.length-1}"><span class="flex justify-between gap-2"><b>${titulo}</b><span style="color:var(--menta)">＋</span></span><span class="block text-sm text-slate-500">${sub}</span></button>`;
+}
+const grid = a => `<div class="space-y-3 mt-4">${a.join('')}</div>`;
+
+const loopSVG = `<svg viewBox="0 0 400 190" class="w-full mt-3 bg-white rounded-2xl" role="img" aria-label="Lazo cerrado: sensor, algoritmo, bomba, paciente">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0077B6"/></marker></defs>
+<g fill="none" stroke="#0077B6" stroke-width="2" marker-end="url(#a)"><path class="flow" d="M135 42H262"/><path class="flow" d="M325 68V122"/><path class="flow" d="M265 150H138"/><path class="flow" d="M75 122V68"/></g>
+<g fill="#EAF8FB" stroke="#90E0EF"><rect x="15" y="18" width="120" height="48" rx="12"/><rect x="265" y="18" width="120" height="48" rx="12"/><rect x="265" y="126" width="120" height="48" rx="12"/><rect x="15" y="126" width="120" height="48" rx="12"/></g>
+<g font-size="14" text-anchor="middle" fill="#12303f"><text x="75" y="47">Sensor CGM</text><text x="325" y="47">Algoritmo</text><text x="325" y="155">Bomba</text><text x="75" y="155">Paciente</text><text x="200" y="32" font-size="11">glucosa intersticial</text><text x="200" y="168" font-size="11">insulina SC</text><text x="200" y="100" font-size="11" fill="#2EC4B6">retroalimentación</text></g></svg>`;
+
+const profileSVG = `<svg viewBox="0 0 400 110" class="w-full mt-3 bg-white rounded-2xl" role="img" aria-label="Perfil basal y bolos (esquema)">
+<path d="M20 85H90V70H170V78H260V65H380" fill="none" stroke="#2EC4B6" stroke-width="3"/>
+<g fill="#0077B6"><rect x="105" y="20" width="10" height="50"/><rect x="215" y="30" width="10" height="48"/><rect x="315" y="25" width="10" height="40"/></g>
+<g font-size="11" fill="#475569"><text x="20" y="102">0 h</text><text x="355" y="102">24 h</text><text x="125" y="25">bolo</text><text x="30" y="75">basal</text></g></svg>`;
+
+function render(i){
+  DET = [];
+  const M = [
+  /* 1 */ ['Introducción','Infusión subcutánea continua', ()=>
+    `<p class="mt-3 text-sm">ISCI: insulina continua en tejido subcutáneo.</p>`+grid([
+    card('¿Qué es?','Dispositivo portátil programable de infusión',ul(['Administra insulina de acción rápida o ultrarrápida','Sustituye múltiples inyecciones diarias','Propósito: aproximar la secreción fisiológica','Requiere educación y automonitoreo del paciente','Concentración habitual U-100: 1 U = 10 µL'])),
+    card('Con tubo (convencional)','Bomba separada, unida por catéter',ul(['Reservorio dentro del chasis','Set de infusión reemplazable','Permite desconexión temporal','Riesgo: acodamiento o tirón del catéter'])),
+    card('Parche (sin tubo)','Adherida directamente a la piel',ul(['Reservorio y cánula integrados','Control mediante dispositivo inalámbrico','Cápsula desechable cada pocos días','Mayor generación de residuos electrónicos'])),
+    card('Integrada con CGM','Sensor y bomba comunicados',ul(['Suspensión por glucosa baja o prevista','Ajuste automático de basal (sistema híbrido)','El usuario aún anuncia comidas'])) ])],
+  /* 2 */ ['Principio de funcionamiento','Basal, bolo y lazo cerrado', ()=>
+    profileSVG+grid([
+    card('Basal','Flujo programado durante 24 horas',ul(['Micro-pulsos periódicos, no flujo estrictamente continuo','Múltiples segmentos horarios (U/h)','Basal temporal para ejercicio o enfermedad'])),
+    card('Bolos','Dosis preprandiales y correctivas',ul(['Prandial = carbohidratos / relación insulina-carbohidrato','Corrección = (glucosa − meta) / factor de sensibilidad','Se descuenta la insulina activa','Modalidades: normal, extendido, dual','Los parámetros los prescribe el médico'])),
+    card('Cadena electromecánica','Toca las piezas en el modelo 3D',ul(['Microprocesador genera pulsos de control','Motor paso a paso o DC con encoder','Tornillo sin fin convierte giro en avance','Émbolo desplaza insulina del reservorio','Sensores detectan fuerza y posición'])) ])+loopSVG+grid([
+    card('Algoritmos de control','PID, MPC y lógica difusa',ul(['PID: responde a error, integral y derivada','MPC: predice glucosa y optimiza dosis','Reto: retardo intersticial y absorción subcutánea','Seguridad: límites de insulina activa e infusión'])) ])],
+  /* 3 */ ['Instalación y operación','Guía de tecnovigilancia', ()=>
+    grid([
+    card('Puesta en marcha','Cebar, insertar, configurar',ul(['Lavar manos y verificar caducidad','Llenar reservorio con insulina a temperatura ambiente','Cebar el catéter DESCONECTADO del cuerpo','Insertar, fijar y cebar la cánula según fabricante','Configurar hora, basal, ratios, sensibilidad y alarmas'])),
+    card('Operación segura','Oclusión, burbujas y lipohipertrofia',tb(['Riesgo','Prevención'],[['Oclusión','Cambiar set según fabricante (típico 2–3 días); atender alarmas'],['Burbujas de aire','Insulina templada, cebado completo, inspección visual'],['Lipohipertrofia','Rotar sitios y palpar el tejido'],['Cetoacidosis','Ante hiperglucemia inexplicada: medir cetonas, seguir plan médico, aplicar insulina con pluma y cambiar set']])),
+    card('Reporte de incidentes','NOM-240-SSA1-2012',`<ol class="list-decimal pl-5 mb-3"><li>Proteger al paciente y detectar</li><li>Resguardar bomba, set, lote y registros</li><li>Usuario notifica a una Unidad de Tecnovigilancia</li><li>Copia al titular del registro y proveedor</li><li>Investigación, seguimiento y cierre</li></ol>`+tb(['Gravedad','Plazo de notificación inicial*'],[['Amenaza grave a salud pública','2 días hábiles'],['Muerte o deterioro grave','10 días naturales'],['Demás incidentes notificables','30 días naturales']])+'<p class="mt-2 text-xs">*Numeral 12.3, desde la confirmación. Seguimiento y final: máximo 6 meses, con posible prórroga.</p>'),
+    card('Bitácora preventiva','Oclusión, flujo y batería',tb(['Actividad','Frecuencia propuesta','Criterio'],[['Inspección física','Cada cambio de set','Sin fisuras ni humedad'],['Batería y contactos','Diaria','Carga suficiente, sin corrosión'],['Autoprueba y alarmas','Según manual','Audible y vibratoria'],['Exactitud de flujo','Anual o tras falla','Especificación del fabricante'],['Presión de oclusión','Anual o tras falla','Especificación del fabricante']])+'<p class="mt-2 text-xs">Frecuencias didácticas: prevalece el manual del fabricante.</p>'),
+    card('Ejemplo de registro','Formato didáctico con datos ficticios',tb(['Campo','EJEMPLO FICTICIO'],[['ID del equipo','BI-DEMO-000'],['Tipo','Correctivo'],['Hallazgo','Alarma de oclusión repetida'],['Acción','Cambio de set y prueba funcional'],['Resultado','Pendiente de verificación metrológica'],['Responsable / firma','________']])),
+    card('Mantenimiento predictivo','Tendencias antes de la falla',ul(['Frecuencia de alarmas por mes','Descarga anormal de batería','Deriva de exactitud entre calibraciones','Corriente o fuerza del motor, si disponible'])) ])],
+  /* 4 */ ['Conjunto de normas','Vigencia revisada: diciembre 2026', ()=>
+    `<div class="flex gap-2 mt-3"><span class="chip on">🇲🇽 Mexicanas</span></div>`+grid([
+    card('NOM-240-SSA1-2012','Instalación y operación de tecnovigilancia',ul(['Obligatoria para instituciones, titulares, distribuidores y usuarios','Define incidentes, responsables y plazos','Existe un proyecto de actualización (2024)'])),
+    card('NOM-241-SSA1-2025','Buenas prácticas de fabricación',ul(['Publicada en DOF: 4 de abril de 2025','Sustituye a la NOM-241-SSA1-2021','Cubre diseño, fabricación, almacenamiento y distribución'])),
+    card('NOM-137-SSA1','Etiquetado: transición 2008 → 2025',ul(['Hoy rige la NOM-137-SSA1-2008','NOM-137-SSA1-2025 publicada: 19 de mayo de 2026','Entrada en vigor prevista: 14 de mayo de 2027','La nueva refuerza trazabilidad y reporte de incidentes'])) ])+
+    `<div class="flex gap-2 mt-4"><span class="chip on">🌐 Internacionales</span></div>`+grid([
+    card('IEC 60601-1','Seguridad básica y desempeño esencial',ul(['Norma general de equipo electromédico','Edición 3 con enmiendas A1:2012 y A2:2020','Colaterales: 1-2 EMC, 1-8 alarmas, 1-11 hogar'])),
+    card('IEC 60601-2-24:2012','Requisitos particulares: bombas de infusión',ul(['Incluye bombas de uso ambulatorio','Exactitud de flujo, bolo y oclusión','Alarmas y protección contra sobreinfusión'])),
+    card('ISO 13485:2016','Gestión de calidad en dispositivos médicos',ul(['Control de diseño, proveedores y producción','Trazabilidad, quejas y CAPA','Complemento: ISO 14971, gestión de riesgos'])) ])],
+  /* 5 */ ['Seguridad eléctrica','Protección y metrología', ()=>
+    grid([
+    card('Alimentación interna','Operación con batería',ul(['Sin conexión a red durante infusión','No usa tierra de protección','Si se recarga conectada, evaluar también ese modo'])),
+    card('Parte aplicada tipo BF','Aislada (flotante) respecto a tierra',ul(['BF: Body Floating','Aplica al set, cánula o sensor','La protección contra desfibrilación NO es implícita','Se declara con símbolo específico de BF a prueba de desfibrilación'])),
+    card('Corrientes de fuga','Límites IEC 60601-1 (parte BF)',tb(['Corriente','Condición normal','Primer defecto'],[['Contacto','100 µA','500 µA'],['Paciente (c.a.)','100 µA','500 µA'],['Paciente (c.c.)','10 µA','50 µA'],['Auxiliar paciente (c.a.)','100 µA','500 µA']])+'<p class="mt-2 text-xs">Verificar método y aplicabilidad en la edición adquirida de la norma.</p>'),
+    card('Compatibilidad EMC','IEC 60601-1-2',ul(['Inmunidad a descargas electrostáticas','Inmunidad a campos de radiofrecuencia','Emisiones limitadas','Considerar entorno domiciliario, RM y radiología según fabricante'])),
+    card('Exactitud de flujo ±5 %','Criterio didáctico de referencia',`<p>Error (%) = (V<sub>medido</sub> − V<sub>programado</sub>) / V<sub>programado</sub> × 100</p><p class="mt-2">Método gravimétrico: balanza analítica, control de evaporación y temperatura; V = masa / densidad.</p><p class="mt-2"><b>Importante:</b> ±5 % no es un límite universal. Usar la tolerancia declarada por el fabricante y las condiciones de IEC 60601-2-24.</p>`+`<div class="mt-3 flex flex-wrap gap-2 items-center">Programado (µL) <input id="vp" type="number" value="100" class="border rounded p-1 w-20" oninput="calc()"> Medido <input id="vm" type="number" value="97" class="border rounded p-1 w-20" oninput="calc()"><b id="err">−3.00 %</b></div>`),
+    card('Certificado de calibración','Trazabilidad e incertidumbre',ul(['Identificación, modelo y serie del equipo','Patrones usados y su trazabilidad (CENAM / SI)','Condiciones ambientales y método','Resultados, error e incertidumbre expandida','Presión y tiempo de alarma de oclusión','Laboratorio acreditado, fecha y firma'])) ])],
+  /* 6 */ ['Ciclo de vida','Gestión de tecnología médica', ()=>
+    `<div class="flex flex-wrap gap-2 mt-3 items-center text-sm"><span class="chip">Planear</span>→<span class="chip">Adquirir</span>→<span class="chip">Operar</span>→<span class="chip">Mantener</span>→<span class="chip">Dar de baja</span>↺</div>`+grid([
+    card('Planeación y adquisición','Necesidad clínica y costo-beneficio',ul(['Población candidata y objetivos clínicos','Costo total: equipo, consumibles, sensores, soporte','Registro sanitario COFEPRIS','Compatibilidad, ciberseguridad y garantía','Indicadores: HbA1c, tiempo en rango, hipoglucemias'])),
+    card('Operación y mantenimiento','Capacitación, soporte y consumibles',ul(['Capacitar paciente, cuidadores y personal','Plan de respaldo con plumas o jeringas','Inventario de sets, reservorios y baterías','Actualizaciones de software y alertas sanitarias'])),
+    card('Obsolescencia y baja','Criterios técnicos y clínicos',ul(['Fin de vida útil o soporte','Falla no reparable o costo excesivo','Alerta o retiro del mercado','Dictamen, borrado de datos y desinfección'])),
+    card('Disposición final','RPBI y residuos electrónicos',tb(['Residuo','Manejo'],[['Agujas guía y punzocortantes','Contenedor rígido rojo (NOM-087-SEMARNAT-SSA1-2002)'],['Material con sangre','Clasificar según NOM-087'],['Electrónica y baterías','Acopio especializado; LGPGIR y NOM-161-SEMARNAT-2011'],['Residuos domiciliarios','Contenedor rígido y entrega según indicación de la unidad de salud']])) ])],
+  /* 7 */ ['Conclusiones','Autonomía con seguridad', ()=>
+    `<ul class="mt-4 space-y-3">${['Tecnología que amplía autonomía del paciente','Seguridad exige vigilancia, metrología y capacitación','Biomédica conecta clínica, ingeniería y normativa','Lazo cerrado: avance que requiere supervisión'].map(t=>`<li class="bg-white rounded-xl p-3 border-l-4" style="border-color:var(--menta)">${t}</li>`).join('')}</ul>`+grid([
+    card('Referencias normativas','DOF, COFEPRIS, IEC e ISO (APA)',`<div class="space-y-2">
+<p>Secretaría de Salud. (2012). <i>NOM-240-SSA1-2012, Instalación y operación de la tecnovigilancia</i>. Diario Oficial de la Federación. <a class="underline break-all" target="_blank" href="https://dof.gob.mx/normasOficiales/4919/SALUD/SALUD.html">https://dof.gob.mx/normasOficiales/4919/SALUD/SALUD.html</a></p>
+<p>Secretaría de Salud. (2025). <i>NOM-241-SSA1-2025, Buenas prácticas de fabricación de dispositivos médicos</i>. Diario Oficial de la Federación. <a class="underline break-all" target="_blank" href="https://www.dof.gob.mx/nota_detalle.php?codigo=5754074&fecha=04%2F04%2F2025">dof.gob.mx</a></p>
+<p>Secretaría de Salud. (2008). <i>NOM-137-SSA1-2008, Etiquetado de dispositivos médicos</i>. Diario Oficial de la Federación.</p>
+<p>Secretaría de Salud. (2026). <i>NOM-137-SSA1-2025, Etiquetado de dispositivos médicos</i>. Diario Oficial de la Federación. <a class="underline break-all" target="_blank" href="https://platiica.economia.gob.mx/normalizacion/nom-137-ssa1-2025/">platiica.economia.gob.mx</a></p>
+<p>Secretaría de Medio Ambiente y Recursos Naturales y Secretaría de Salud. (2003). <i>NOM-087-SEMARNAT-SSA1-2002</i>. Diario Oficial de la Federación.</p>
+<p>International Electrotechnical Commission. (2020). <i>Medical electrical equipment — Part 1: General requirements for basic safety and essential performance</i> (IEC 60601-1:2005+AMD1:2012+AMD2:2020).</p>
+<p>International Electrotechnical Commission. (2020). <i>Part 1-2: Electromagnetic disturbances</i> (IEC 60601-1-2:2014+AMD1:2020).</p>
+<p>International Electrotechnical Commission. (2012). <i>Part 2-24: Infusion pumps and controllers</i> (IEC 60601-2-24:2012).</p>
+<p>International Organization for Standardization. (2016). <i>Medical devices — Quality management systems</i> (ISO 13485:2016).</p></div>`),
+    card('Bibliografía biomédica','Fuentes clínicas y de control (APA)',`<div class="space-y-2">
+<p>American Diabetes Association Professional Practice Committee. (2026). 7. Diabetes technology: Standards of care in diabetes—2026. <i>Diabetes Care, 49</i>(Suppl. 1).</p>
+<p>Hovorka, R., Canonico, V., Chassin, L. J., et al. (2004). Nonlinear model predictive control of glucose concentration in subjects with type 1 diabetes. <i>Physiological Measurement, 25</i>(4), 905–920.</p>
+<p>Phillip, M., Nimri, R., Bergenstal, R. M., et al. (2023). Consensus recommendations for the use of automated insulin delivery technologies in clinical practice. <i>Endocrine Reviews, 44</i>(2), 254–280.</p>
+<p>Steil, G. M. (2013). Algorithms for a closed-loop artificial pancreas: The case for proportional-integral-derivative control. <i>Journal of Diabetes Science and Technology, 7</i>(6), 1621–1631.</p></div>`) ])]
+  ];
+  const [t,s,body] = M[i];
+  $('panel').innerHTML = `<section class="fade">${i===0?PORTADA:''}<p class="text-xs font-semibold" style="color:var(--menta)">Módulo ${i+1} de 7 · ${EXPOSITORES[i]}</p><h1 class="text-2xl md:text-3xl font-bold leading-tight" style="color:var(--azul)">${t}</h1><p class="text-slate-500">${s}</p>${body()}</section>`;
+  $('panel').scrollTop = 0;
+}
+window.calc = () => {
+  const p=+$('vp').value, m=+$('vm').value;
+  if(!(p>0)){ $('err').textContent='—'; return; }
+  const e=(m-p)/p*100;
+  $('err').textContent = e.toFixed(2)+' % '+(Math.abs(e)<=5?'✓ dentro de ±5 %':'✗ fuera de ±5 %');
+};
+
+let cur = 0;
+function go(i){
+  cur = Math.max(0,Math.min(6,i));
+  render(cur);
+  [...$('dots').children].forEach((d,j)=>d.classList.toggle('on',j===cur));
+  window.dispatchEvent(new CustomEvent('modulo',{detail:cur}));
+}
+for(let i=0;i<7;i++){const b=document.createElement('button');b.className='chip';b.textContent=i+1;b.setAttribute('aria-label','Módulo '+(i+1));b.onclick=()=>go(i);$('dots').appendChild(b);}
+$('prev').onclick=()=>go(cur-1); $('next').onclick=()=>go(cur+1);
+$('panel').onclick=e=>{const c=e.target.closest('[data-d]'); if(!c)return; const [t,h]=DET[c.dataset.d]; openDlg(t,h);};
+function openDlg(t,h){$('dt').textContent=t;$('db').innerHTML=h;dlg.showModal();}
+addEventListener('keydown',e=>{if(dlg.open||e.target.tagName==='INPUT')return; if(e.key==='ArrowRight'||e.key==='PageDown')go(cur+1); if(e.key==='ArrowLeft'||e.key==='PageUp')go(cur-1);});
+$('fs').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();
+go(0);
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const $=id=>document.getElementById(id), V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const renderer=new THREE.WebGLRenderer({canvas:$('c'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene(); scene.background=new THREE.Color('#F4F7F9'); scene.fog=new THREE.Fog('#F4F7F9',18,40);
+const camera=new THREE.PerspectiveCamera(40,1,.1,100);
+const controls=new OrbitControls(camera,$('c'));
+controls.enableDamping=true; controls.enablePan=false; controls.minDistance=4; controls.maxDistance=22;
+scene.add(new THREE.HemisphereLight('#ffffff','#b9d4e0',2));
+const sun=new THREE.DirectionalLight('#ffffff',1.8); sun.position.set(4,6,8); scene.add(sun);
+const mat=(color,o={})=>new THREE.MeshStandardMaterial({color,roughness:.4,metalness:.1,...o});
+const mesh=(g,m,p,parent)=>{const x=new THREE.Mesh(g,m); if(p)x.position.set(...p); parent.add(x); return x;};
+const box=(w,h,d,r=.1)=>new RoundedBoxGeometry(w,h,d,4,r);
+const cyl=(r,h,n=32)=>new THREE.CylinderGeometry(r,r,h,n);
+
+/* ---------- Estación 1: bomba ---------- */
+const pump=new THREE.Group(); scene.add(pump);
+const parts={}, movers=[];
+function part(key,home,away){const g=new THREE.Group(); g.position.copy(home); pump.add(g); movers.push({g,home,away}); if(key)parts[key]=g; return g;}
+
+const back=part(null,V(0,0,-.3),V(0,0,-2));
+mesh(box(3.2,2,.3,.14),mat('#0077B6'),null,back);
+const front=part(null,V(0,0,.36),V(0,0,2));
+mesh(box(3.2,2,.16,.07),mat('#cfeef6',{transparent:true,opacity:.35,depthWrite:false}),null,front);
+[-.6,0,.6].forEach(x=>mesh(cyl(.16,.1),mat('#2EC4B6'),[x,-.68,.12],front).rotation.x=Math.PI/2);
+
+const screen=part('pantalla',V(-.35,.25,.47),V(-.8,.7,3));
+const cv=document.createElement('canvas'); cv.width=512; cv.height=256;
+const g2=cv.getContext('2d');
+g2.fillStyle='#08394f'; g2.fillRect(0,0,512,256);
+g2.fillStyle='#90E0EF'; g2.font='30px sans-serif'; g2.fillText('BASAL (demo)',30,50);
+g2.fillStyle='#fff'; g2.font='bold 84px sans-serif'; g2.fillText('0.85 U/h',30,140);
+g2.strokeStyle='#2EC4B6'; g2.lineWidth=6; g2.beginPath(); g2.moveTo(30,205);
+for(let x=30;x<480;x+=15) g2.lineTo(x,205+Math.sin(x/40)*22); g2.stroke();
+const tex=new THREE.CanvasTexture(cv); tex.colorSpace=THREE.SRGBColorSpace;
+mesh(box(1.8,.98,.08,.03),mat('#12303f'),null,screen);
+mesh(new THREE.PlaneGeometry(1.68,.86),new THREE.MeshBasicMaterial({map:tex}),[0,0,.045],screen);
+
+const res=part('reservorio',V(-.35,.35,0),V(-.4,1.8,.3));
+const glass=mesh(cyl(.36,1.9),mat('#90E0EF',{transparent:true,opacity:.35,depthWrite:false}),null,res); glass.rotation.z=Math.PI/2;
+const liquid=mesh(cyl(.3,1),mat('#48cae4',{transparent:true,opacity:.8}),null,res); liquid.rotation.z=Math.PI/2;
+const plunger=mesh(cyl(.32,.14),mat('#334155'),null,res); plunger.rotation.z=Math.PI/2;
+mesh(cyl(.1,.25),mat('#e2e8f0'),[-1.05,0,0],res).rotation.z=Math.PI/2;
+
+const motor=part('motor',V(.9,-.4,0),V(2.2,-.5,.3));
+mesh(cyl(.38,.65),mat('#94a3b8',{metalness:.7}),null,motor).rotation.z=Math.PI/2;
+const screw=new THREE.Group(); screw.position.x=-.75; motor.add(screw);
+mesh(cyl(.07,.85),mat('#cbd5e1',{metalness:.8}),null,screw).rotation.z=Math.PI/2;
+for(let i=0;i<9;i++) mesh(new THREE.TorusGeometry(.1,.025,8,20),mat('#64748b'),[-.36+i*.09,0,0],screw).rotation.y=Math.PI/2+.15;
+
+const pcb=part('microprocesador',V(-.55,-.55,-.08),V(-1.8,-1.4,.5));
+mesh(box(1.3,.55,.07,.02),mat('#1b8f7f'),null,pcb);
+mesh(box(.34,.34,.1,.02),mat('#1e293b'),[0,0,.07],pcb);
+for(let i=0;i<6;i++) mesh(box(.07,.12,.05,.01),mat('#fbbf24'),[-.52+i*.07+(i>2?.7:0),.12,.06],pcb);
+
+const bat=part('batería',V(.95,.55,0),V(2.2,1.2,-.3));
+mesh(cyl(.22,.8),mat('#2EC4B6'),null,bat).rotation.z=Math.PI/2;
+mesh(cyl(.08,.08),mat('#cbd5e1'),[.44,0,0],bat).rotation.z=Math.PI/2;
+
+const cat=part('catéter y cánula',V(0,0,0),V(-.6,-.5,0));
+const curve=new THREE.CatmullRomCurve3([V(-1.55,.35,0),V(-2.3,.2,.2),V(-2.7,-.8,.5),V(-2,-1.8,.4),V(-1,-2,.2)]);
+mesh(new THREE.TubeGeometry(curve,100,.035,10),mat('#5bbcd6'),null,cat);
+mesh(cyl(.38,.1),mat('#ffffff'),[-1,-2,.2],cat);
+mesh(cyl(.17,.18),mat('#0077B6'),[-1,-1.93,.2],cat);
+mesh(cyl(.025,.45),mat('#64748b'),[-1,-2.25,.2],cat);
+const drops=[0,.25,.5,.75].map(o=>({o,m:mesh(new THREE.SphereGeometry(.055,12,12),mat('#0077B6'),null,cat)}));
+
+const cgm=part('sensor CGM',V(1.35,-1.85,.2),V(2.1,-2.2,.5));
+mesh(cyl(.52,.12),mat('#ffffff'),null,cgm);
+mesh(box(.55,.2,.45,.09),mat('#2EC4B6'),[0,.13,0],cgm);
+mesh(cyl(.018,.45),mat('#64748b'),[0,-.27,0],cgm);
+const waves=[0,.5].map(o=>({o,m:mesh(new THREE.TorusGeometry(.4,.015,8,40,Math.PI*.7),new THREE.MeshBasicMaterial({color:'#2EC4B6',transparent:true}),[0,.25,0],cgm)}));
+waves.forEach(w=>w.m.rotation.z=Math.PI*.15);
+
+/* ---------- Estaciones 2 y 3: normas y ciclo de vida ---------- */
+function label(text,w=2.6){
+  const c=document.createElement('canvas'); c.width=512; c.height=128; const x=c.getContext('2d');
+  x.fillStyle='#fff'; x.fillRect(0,0,512,128); x.strokeStyle='#90E0EF'; x.lineWidth=10; x.strokeRect(0,0,512,128);
+  x.fillStyle='#0077B6'; x.font='bold 46px sans-serif'; x.textAlign='center'; x.textBaseline='middle'; x.fillText(text,256,66,480);
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace;
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t})); s.scale.set(w,w/4,1); return s;
+}
+const norms=new THREE.Group(); norms.position.set(18,0,-4); scene.add(norms);
+['ISO 13485','IEC 60601-2-24','IEC 60601-1','NOM-137','NOM-241','NOM-240'].forEach((n,i)=>{
+  const y=(i-2.5)*.78;
+  mesh(box(3.6,.18,2,.07),mat(i<3?'#0077B6':'#2EC4B6'),[0,y-.28,-.4],norms);
+  const s=label(n,2.4); s.position.set(0,y,.8); norms.add(s);
+});
+const life=new THREE.Group(); life.position.set(36,0,0); scene.add(life);
+mesh(new THREE.TorusGeometry(2,.05,12,100),mat('#90E0EF'),null,life);
+['Planear','Adquirir','Operar','Mantener','Baja'].forEach((n,i)=>{
+  const a=Math.PI/2-i*Math.PI*2/5, p=[Math.cos(a)*2,Math.sin(a)*2,0];
+  mesh(new THREE.SphereGeometry(.22,24,24),mat('#0077B6'),p,life);
+  const s=label(n,1.5); s.position.set(p[0],p[1]-.48,.3); life.add(s);
+});
+const orb=mesh(new THREE.SphereGeometry(.15,16,16),mat('#2EC4B6'),null,life);
+
+/* partículas de fondo para percibir el viaje de cámara */
+const pts=new Float32Array(900);
+for(let i=0;i<900;i+=3){pts[i]=Math.random()*60-12;pts[i+1]=Math.random()*20-10;pts[i+2]=-Math.random()*14-4;}
+const pg=new THREE.BufferGeometry(); pg.setAttribute('position',new THREE.BufferAttribute(pts,3));
+scene.add(new THREE.Points(pg,new THREE.PointsMaterial({color:'#90E0EF',size:.08})));
+
+/* ---------- Información de piezas ---------- */
+const INFO={
+ 'reservorio':['Contiene la insulina (típico 1.8–3 mL).','Compatibilidad de materiales y esterilidad.','Fallas: fugas, burbujas, conexión incorrecta.'],
+ 'motor':['Motor paso a paso o DC con encoder.','Tornillo sin fin empuja el émbolo.','Verificación: exactitud de dosis y oclusión.'],
+ 'pantalla':['Interfaz de programación y alarmas.','Ingeniería de usabilidad: IEC 62366-1.','Confirmación de dosis y bloqueo de teclas.'],
+ 'microprocesador':['Ejecuta firmware, temporización y algoritmo.','Software según IEC 62304.','Autopruebas, watchdog y registro de eventos.'],
+ 'batería':['Alimentación interna.','Alarmas de batería baja y agotada.','Revisar contactos y corrosión.'],
+ 'catéter y cánula':['Conducen insulina al tejido subcutáneo.','Cánula flexible o aguja de acero.','Riesgos: oclusión, acodamiento, infección.'],
+ 'sensor CGM':['Mide glucosa intersticial, no capilar.','Principio electroquímico (habitual).','Transmisión inalámbrica; presenta retardo fisiológico.']
+};
+function select(k){
+  for(const [n,g] of Object.entries(parts)) g.scale.setScalar(n===k?1.15:1);
+  const t=k[0].toUpperCase()+k.slice(1);
+  $('dt').textContent=t; $('db').innerHTML='<ul class="list-disc pl-5">'+INFO[k].map(x=>`<li>${x}</li>`).join('')+'</ul>'; $('dlg').showModal();
+}
+$('dlg').addEventListener('close',()=>Object.values(parts).forEach(g=>g.scale.setScalar(1)));
+Object.keys(INFO).forEach(k=>{const b=document.createElement('button');b.className='chip hidden md:block';b.textContent=k;b.onclick=()=>select(k);$('parts').appendChild(b);});
+const ray=new THREE.Raycaster(); let down=null;
+$('c').addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]; fly=null;});
+$('c').addEventListener('wheel',()=>fly=null,{passive:true});
+$('c').addEventListener('pointerup',e=>{
+  if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6||!pump.visible)return;
+  ray.setFromCamera(new THREE.Vector2(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1),camera);
+  for(const h of ray.intersectObject(pump,true)){
+    let o=h.object; while(o&&o!==pump){const k=Object.keys(parts).find(n=>parts[n]===o); if(k){select(k);return;} o=o.parent;}
+  }
+});
+
+/* ---------- Cámara por módulo ---------- */
+const POSE=[ /* [x objetivo, y, z objetivo, dx, dy, distancia, despiece] */
+ [0,-.4,0, 2,1,11,0], [0,-.2,0, 0,.5,13,70], [0,-.4,0, -4,1.5,10,0],
+ [18,0,-4, 3,1.5,11,0], [0,-.3,0, 4,2,11,35], [36,0,0, 0,0,11,0], [0,-.4,0, 1,1,13,0]];
+let fly=null, target=0, ex=0, mod=0;
+function irA(i){
+  mod=i; const [x,y,z,dx,dy,d,e]=POSE[i];
+  const mobile=innerWidth<=800, dist=mobile?d*1.35:d;
+  fly={t:V(x,y,z),p:V(x+dx,y+dy,z+dist)};
+  target=e/100; $('explode').value=e;
+  $('tools').style.display=(i===3||i===5)?'none':'flex';
+}
+addEventListener('modulo',e=>irA(e.detail));
+$('explode').oninput=e=>target=e.target.value/100;
+$('reset').onclick=()=>irA(mod);
+
+function resize(){
+  const w=innerWidth,h=innerHeight; renderer.setSize(w,h,false); camera.aspect=w/h;
+  if(w>800){const side=Math.min(440,w*.38); camera.setViewOffset(w,h,-side/2,0,w,h);}
+  else camera.setViewOffset(w,h,0,h*.22,w,h);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize',resize); resize();
+camera.position.set(8,4,18); irA(0);
+const cur=[...document.querySelectorAll('#dots .chip')].findIndex(b=>b.classList.contains('on')); if(cur>0)irA(cur);
+
+const clock=new THREE.Clock(); let t=0;
+renderer.setAnimationLoop(()=>{
+  const dt=Math.min(clock.getDelta(),.05); t+=dt;
+  if(fly){const k=1-Math.exp(-3*dt); camera.position.lerp(fly.p,k); controls.target.lerp(fly.t,k); if(camera.position.distanceTo(fly.p)<.03)fly=null;}
+  ex+=(target-ex)*(1-Math.exp(-5*dt));
+  movers.forEach(m=>m.g.position.lerpVectors(m.home,m.away,ex));
+  const f=(t*.04)%1, len=1.55*(1-f)+.15;
+  liquid.scale.y=len; liquid.position.x=-.9+len/2; plunger.position.x=-.9+len+.07;
+  screw.rotation.x=t*2;
+  drops.forEach(d=>d.m.position.copy(curve.getPoint((t*.12+d.o)%1)));
+  waves.forEach(w=>{const p=(t*.6+w.o)%1; w.m.scale.setScalar(.6+p); w.m.material.opacity=1-p;});
+  const a=Math.PI/2-t*.6; orb.position.set(Math.cos(a)*2,Math.sin(a)*2,.1);
+  norms.rotation.y=Math.sin(t*.4)*.15;
+  controls.update(); renderer.render(scene,camera);
+});
+</script>
+<noscript>Activa JavaScript para ver la presentación.</noscript>
+</body>
+</html>
